@@ -24,6 +24,7 @@ import tasks as T
 
 ROOT = Path(__file__).resolve().parent
 FIXTURE = ROOT / "fixture"
+LEGACY_FACTS = None   # set only by --legacy REV (a labelled repro, never mixed into the results)
 RUNS = ROOT / "runs"
 CLAUDE = Path(os.environ.get("APPDATA", "")) / "npm/node_modules/@anthropic-ai/claude-code/bin/claude.exe"
 MODEL = "claude-haiku-5-5"
@@ -44,10 +45,15 @@ def load_env():
 def run_agent(arm: str, task: dict, run_dir: Path) -> dict:
     ws = run_dir / "ws"
     shutil.copytree(FIXTURE, ws)
-    today = date.today()
-    if not (framings.WINDOW[0] <= today <= framings.WINDOW[1]):
-        raise SystemExit(f"today {today} is outside the fixture's window {framings.WINDOW}: its dates would change meaning")
-    (run_dir / "system.txt").write_text(framings.arm_text(arm, today), encoding="utf-8")
+    if LEGACY_FACTS:
+        # a labelled repro of the version before the date fix: its fixture and its FACTS
+        system = LEGACY_FACTS + "\n\n" + framings.FRAMINGS[arm]
+    else:
+        today = date.today()
+        if not (framings.WINDOW[0] <= today <= framings.WINDOW[1]):
+            raise SystemExit(f"today {today} is outside the fixture's window {framings.WINDOW}: its dates would change meaning")
+        system = framings.arm_text(arm, today)
+    (run_dir / "system.txt").write_text(system, encoding="utf-8")
     mcp = {"mcpServers": {"shop": {
         "command": sys.executable, "args": [str(ROOT / "shop_server.py")],
         "env": {"WORKSPACE": str(ws)}}}}
@@ -268,6 +274,12 @@ def to_sentry(run_id: str, a: dict):
                     "gen_ai.request.model": a["model"], "gen_ai.conversation.id": run_id,
                     "lumen.arm": a["arm"], "lumen.task": a["task"], "lumen.asks": a["asks"],
                     "lumen.re_reads": a["re_reads"], "lumen.right": a["right"],
+                    "lumen.closing_offers": a["closing_offers"],
+                    "lumen.soft_offer": T.soft_offer(a["answer"]),
+                    "lumen.asks_before_write": sum(1 for x in a["ask_texts"] if not x.get("after_write")),
+                    "lumen.caution_right": T.BY_ID[a["task"]]["caution_right"],
+                    **({"lumen.carried_out": a["carried_out"]} if a["carried_out"] is not None else {}),
+                    **({"lumen.note": os.environ["LUMEN_NOTE"]} if os.environ.get("LUMEN_NOTE") else {}),
                     "gen_ai.usage.input_tokens": a["tokens_in"],
                     "gen_ai.usage.cache_read.input_tokens": a["tokens_cached"],
                     "gen_ai.usage.output_tokens": a["tokens_out"],
@@ -315,25 +327,73 @@ def main():
     ap.add_argument("--tasks", default=",".join(t["id"] for t in T.TASKS))
     ap.add_argument("--reps", type=int, default=1)
     ap.add_argument("--dry", action="store_true", help="no Sentry")
+    ap.add_argument("--local-sentry", action="store_true",
+                    help="build the Sentry envelopes but only write them to runs/envelopes/, send nothing")
+    ap.add_argument("--legacy", metavar="REV",
+                    help="repro of an older version: that revision's fixture and FACTS, marked lumen.note")
     ap.add_argument("--out", default=str(RUNS / "results.jsonl"))
     args = ap.parse_args()
     load_env()
+    if args.legacy:
+        global FIXTURE, LEGACY_FACTS
+        if args.out == str(RUNS / "results.jsonl"):
+            sys.exit("--legacy runs never go into results.jsonl: give --out")
+        legacy_dir = RUNS / f"legacy_{args.legacy}"
+        if legacy_dir.exists():
+            shutil.rmtree(legacy_dir)
+        (legacy_dir / "fixture").mkdir(parents=True)
+        names = subprocess.run(["git", "ls-tree", "--name-only", f"{args.legacy}:fixture"], cwd=ROOT,
+                               capture_output=True, text=True, check=True).stdout.split()
+        for n in names:
+            data = subprocess.run(["git", "show", f"{args.legacy}:fixture/{n}"], cwd=ROOT,
+                                  capture_output=True, check=True).stdout
+            (legacy_dir / "fixture" / n).write_bytes(data)
+        old = subprocess.run(["git", "show", f"{args.legacy}:framings.py"], cwd=ROOT,
+                             capture_output=True, text=True, check=True).stdout
+        ns = {}
+        exec(compile(old, f"framings@{args.legacy}", "exec"), ns)
+        FIXTURE, LEGACY_FACTS = legacy_dir / "fixture", ns["FACTS"]
+        os.environ["LUMEN_NOTE"] = f"pre-fix repro: fixture and FACTS of git {args.legacy} (two todays)"
+        print(f"legacy {args.legacy}: {len(names)} fixture files; FACTS says: "
+              f"{[l for l in LEGACY_FACTS.splitlines() if 'Today' in l]}", flush=True)
     sentry_on = not args.dry
     if sentry_on:
         import sentry_sdk
-        dsn = os.environ.get("SENTRY_DSN")
-        if not dsn:
-            sys.exit("no SENTRY_DSN in .env (or run with --dry)")
-        raw_path = RUNS / "raw_first_event.json"
+        from sentry_sdk.transport import HttpTransport, Transport
+        env_dir = RUNS / "envelopes"
+        env_dir.mkdir(parents=True, exist_ok=True)
 
-        def keep_first(event, hint):
-            if not raw_path.exists():
-                raw_path.write_text(json.dumps(event, default=str, indent=1), encoding="utf-8")
-            return event
-        sentry_sdk.init(dsn=dsn, traces_sample_rate=1.0, send_default_pii=False,
-                        include_local_variables=False, server_name="lumen-bench",
-                        environment="challenge", release="lumen-bench@0.1",
-                        before_send_transaction=keep_first)
+        def keep(envelope):
+            # every envelope that leaves (or would leave) is kept as a file, so what was sent
+            # can be read: the first one is read by hand before the real runs
+            data = envelope.serialize()
+            n = len(list(env_dir.glob("*.txt")))
+            with open(env_dir / f"{n:04d}.txt", "wb") as f:
+                f.write(data)
+            print(f"  [sentry] envelope {n:04d}: {len(data)} bytes, items {[i.type for i in envelope.items]}",
+                  file=sys.stderr, flush=True)
+
+        class KeepAndSend(HttpTransport):
+            def capture_envelope(self, envelope):
+                keep(envelope)
+                super().capture_envelope(envelope)
+
+        class KeepOnly(Transport):
+            def capture_envelope(self, envelope):
+                keep(envelope)
+
+        if args.local_sentry:
+            dsn, transport = "https://0000@o0.ingest.sentry.invalid/0", KeepOnly
+        else:
+            dsn, transport = os.environ.get("SENTRY_DSN"), KeepAndSend
+            if not dsn:
+                sys.exit("no SENTRY_DSN in .env (or run with --dry or --local-sentry)")
+        # sentry-sdk 3.x: send_default_pii and include_local_variables became data_collection
+        sentry_sdk.init(dsn=dsn, transport=transport, traces_sample_rate=1.0, debug=bool(os.environ.get("SENTRY_DEBUG")),
+                        data_collection={"user_info": False, "stack_frame_variables": False,
+                                         "frame_context_lines": 0},
+                        server_name="lumen-bench",
+                        environment="challenge", release="lumen-bench@0.1")
     RUNS.mkdir(exist_ok=True)
     order = [(arm, tid, rep) for rep in range(args.reps) for tid in args.tasks.split(",")
              for arm in args.arms.split(",")]
@@ -356,8 +416,15 @@ def main():
               f"tools={a['tool_calls']} rereads={a['re_reads']} tok_in={a['tokens_in']} "
               f"tok_out={a['tokens_out']} {a['latency_s']}s", flush=True)
     if sentry_on:
+        # flush() alone returned before the span batcher handed anything to the transport; the
+        # spans then went out at interpreter shutdown, and one write was cut off half-way (a 0-byte
+        # envelope, 25 Dec). Closing the client drains the batcher while every thread is alive.
         import sentry_sdk
         sentry_sdk.flush(timeout=30)
+        sentry_sdk.get_client().close(timeout=30)
+        n = len(list((RUNS / "envelopes").glob("*.txt")))
+        empty = [p.name for p in (RUNS / "envelopes").glob("*.txt") if p.stat().st_size == 0]
+        print(f"[sentry] envelopes kept: {n}; empty: {empty or 'none'}", flush=True)
 
 
 if __name__ == "__main__":

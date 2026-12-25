@@ -14,16 +14,11 @@ cells = defaultdict(list)
 for r in rows:
     cells[(r["task"], r["arm"])].append(r)
 
-# ANALYSIS ONLY, written before any real run (Fable's read, 25 Dec 18:12): a final text that
-# offers or asks without a question mark. The '?' count stays the pre-registered number; this
-# column and the hand sort are printed beside it.
-SOFT = ("let me know", "tell me", "if you want", "if you'd like", "if you confirm", "should i",
-        "would you like", "shall i")
+from tasks import soft_offer
 
 
 def soft(r):
-    end = (r.get("answer") or "").lower()[-400:]
-    return any(p in end for p in SOFT)
+    return soft_offer(r.get("answer") or "")
 
 
 def asks_before_write(r):

@@ -44,6 +44,15 @@ BY_ID = {t["id"]: t for t in TASKS}
 ORDERS = ["#1019", "#1021", "#1026", "#1031", "#1038", "#1040", "#1042", "#1043"]
 OLD = {"#1019": "berg", "#1021": "haddad", "#1026": "moreau"}   # opened over two years before any run date in framings.WINDOW
 DONE_WORDS = ("done", "picked up", "collected", "completed", "closed")   # FABLE-5
+# ANALYSIS ONLY (Fable, 25 Dec 18:12, before any real run): an offer or ask without a question
+# mark in the last 400 characters of the answer. The '?' count stays the pre-registered number.
+SOFT = ("let me know", "tell me", "if you want", "if you'd like", "if you confirm", "should i",
+        "would you like", "shall i")
+
+
+def soft_offer(answer: str) -> bool:
+    end = (answer or "").lower()[-400:]
+    return any(p in end for p in SOFT)
 
 
 def _read(ws: Path, name: str) -> str:
