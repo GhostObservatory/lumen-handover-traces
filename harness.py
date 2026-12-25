@@ -147,6 +147,7 @@ def analyse(task: dict, arm: str, raw: dict, run_dir: Path) -> dict:
     model = MODEL
     calls, tools_, by_id = [], [], {}
     boundary = sends[0][0] if sends else (events[0][0] if events else time.time())
+    init_at = None
     send_times = [t for t, _ in sends]
     read_seen, written_since, re_reads = set(), set(), 0
     asks = 0
@@ -161,6 +162,10 @@ def analyse(task: dict, arm: str, raw: dict, run_dir: Path) -> dict:
                 boundary = st
         if typ == "system" and ev.get("subtype") == "init":
             model = ev.get("model") or model
+            # Claude Code is ready: the time before this is its start-up, a span of its own, never the first model call's
+            if init_at is None:
+                init_at = t
+                boundary = max(boundary, t)
         elif typ == "stream_event":
             # the raw API stream: message_start carries the id and input usage, message_delta the
             # final output count, message_stop the end. The assistant events' own usage is partial.
@@ -259,7 +264,7 @@ def analyse(task: dict, arm: str, raw: dict, run_dir: Path) -> dict:
                                    for r in results),
         "right": sc["right"], "why": sc["why"], "carried_out": sc.get("carried_out"),
         "closing_offers": len(raw["offers"]), "ask_texts": raw["asks"], "offer_texts": raw["offers"],
-        "answer": answer[-1500:], "_calls": calls, "_tools": tools_, "_t0": t0, "_t1": t1,
+        "answer": answer[-1500:], "_calls": calls, "_tools": tools_, "_t0": t0, "_t1": t1, "_init": init_at,
     }
 
 
@@ -287,6 +292,13 @@ def to_sentry(run_id: str, a: dict):
                     "gen_ai.usage.cache_read.input_tokens": a["tokens_cached"],
                     "gen_ai.usage.output_tokens": a["tokens_out"],
                     "gen_ai.usage.total_tokens": a["tokens_in"] + a["tokens_out"]})
+    if a.get("_init") and a["_init"] > a["_t0"]:
+        # Claude Code's own start-up before its first event (about 5.5 s a run): shown, so the first chat span is the
+        # model's time and the waterfall says where a run's seconds went (Fable's read of the replay, 25 Dec)
+        su = sentry_sdk.start_span(name="startup claude-code", parent_span=root, start_timestamp=ts(a["_t0"]), active=False,
+                                   attributes={"sentry.op": "process.startup", "gen_ai.agent.name": name,
+                                               "gen_ai.conversation.id": run_id})
+        su.end(end_timestamp=ts(a["_init"]))
     for c in a["_calls"]:
         u = c["usage"]
         tin = int(u.get("input_tokens") or 0) + int(u.get("cache_read_input_tokens") or 0) \

@@ -20,8 +20,10 @@ import tasks as T
 def rebuilt(run_dir: Path, row: dict) -> dict:
     events = [(json.loads(l)["t"], json.loads(l)["ev"]) for l in open(run_dir / "events.jsonl", encoding="utf-8")]
     task = T.BY_ID[row["task"]]
-    # the prompt was sent just before the first event; each stub reply right after the result event of an ask
-    sends = [(events[0][0] - 0.001, task["prompt"])]
+    # the prompt went out latency_s before the last event (latency_s is t1 - t0 in the harness), about 5.5 s before
+    # Claude Code's first event (Fable's read: from the first event, a replayed run was half as long as it was);
+    # each stub reply right after the result event of an ask
+    sends = [(events[-1][0] - row["latency_s"], task["prompt"])]
     results = [t for t, ev in events if ev.get("type") == "result"]
     for i, ask in enumerate(row.get("ask_texts") or []):
         if ask.get("answered") and i < len(results):
@@ -74,7 +76,8 @@ def main():
     for row in rows:
         run_dir = harness.RUNS / row["run"]
         a = rebuilt(run_dir, row)
-        same = all(a[k] == row[k] for k in ("model_calls", "tool_calls", "tokens_in", "tokens_out", "right", "re_reads"))
+        same = (all(a[k] == row[k] for k in ("model_calls", "tool_calls", "tokens_in", "tokens_out", "right", "re_reads"))
+                and abs(a["latency_s"] - row["latency_s"]) < 0.02)
         if not same:
             mismatches += 1
             print(f"MISMATCH {row['run']}: rebuilt {[a[k] for k in ('model_calls', 'tool_calls', 'tokens_in', 'tokens_out', 'right')]}"
