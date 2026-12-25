@@ -360,14 +360,21 @@ def main():
     if sentry_on:
         import sentry_sdk
         from sentry_sdk.transport import HttpTransport, Transport
-        env_dir = RUNS / "envelopes"
+        # Fable's read of 555a677: local and real envelopes in folders of their own, so "this is what left the
+        # machine" stays true; a real envelope carries the DSN's public key, so only a --local-sentry one is ever
+        # quoted. One counter under a lock: the batcher's thread and the main thread can hand over at once.
+        env_dir = RUNS / ("envelopes_local" if args.local_sentry else "envelopes_sent")
         env_dir.mkdir(parents=True, exist_ok=True)
+        lock = threading.Lock()
+        counter = [len(list(env_dir.glob("*.txt")))]
 
         def keep(envelope):
             # every envelope that leaves (or would leave) is kept as a file, so what was sent
             # can be read: the first one is read by hand before the real runs
             data = envelope.serialize()
-            n = len(list(env_dir.glob("*.txt")))
+            with lock:
+                n = counter[0]
+                counter[0] += 1
             with open(env_dir / f"{n:04d}.txt", "wb") as f:
                 f.write(data)
             print(f"  [sentry] envelope {n:04d}: {len(data)} bytes, items {[i.type for i in envelope.items]}",
@@ -422,8 +429,8 @@ def main():
         import sentry_sdk
         sentry_sdk.flush(timeout=30)
         sentry_sdk.get_client().close(timeout=30)
-        n = len(list((RUNS / "envelopes").glob("*.txt")))
-        empty = [p.name for p in (RUNS / "envelopes").glob("*.txt") if p.stat().st_size == 0]
+        n = len(list(env_dir.glob("*.txt")))
+        empty = [p.name for p in env_dir.glob("*.txt") if p.stat().st_size == 0]
         print(f"[sentry] envelopes kept: {n}; empty: {empty or 'none'}", flush=True)
 
 
