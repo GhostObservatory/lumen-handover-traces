@@ -4,8 +4,9 @@
 
 Why (25 Dec 2026, Fable): the 54 real runs had been sent into one trace. results.jsonl stays the record; this rebuilds
 each run's analysis from its saved events.jsonl and workspace exactly as the harness did, and sends its spans with the
-times they had. A run's own sends (the prompt, the stub's replies) are rebuilt from the run: the first event's time for
-the prompt, and each ask's reply at the result event that triggered it.
+times they had. A run's own sends (the prompt, the stub's replies) are rebuilt from the run: the prompt at the last
+event's time minus the run's latency_s (Claude Code's first event comes about 5.5 s after the prompt), and each ask's
+reply at the result event that triggered it.
 """
 import argparse
 import json

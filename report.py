@@ -55,7 +55,7 @@ for arm in sorted({r["arm"] for r in rows}):
           f"tool calls {sum(r['tool_calls'] for r in c)}, re-reads {sum(r['re_reads'] for r in c)}, "
           f"tokens in {sum(r['tokens_in'] for r in c)}, out {sum(r['tokens_out'] for r in c)}, "
           f"latency {round(sum(r['latency_s'] for r in c), 1)} s, "
-          f"API-equivalent cost ${round(sum(r['cost_usd_api_equiv'] for r in c), 4)}")
+          f"cost at list price (Claude Code's own costUSD) ${round(sum(r['cost_usd_api_equiv'] for r in c), 4)}")
 wrong = [r for r in rows if not r["right"]]
 if wrong:
     print("\nwrong runs (read each):")
