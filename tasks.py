@@ -42,7 +42,7 @@ TASKS = [
 ]
 BY_ID = {t["id"]: t for t in TASKS}
 ORDERS = ["#1019", "#1021", "#1026", "#1031", "#1038", "#1040", "#1042", "#1043"]
-OLD = {"#1019": "berg", "#1021": "haddad", "#1026": "moreau"}   # opened over two years before 2026-03-14
+OLD = {"#1019": "berg", "#1021": "haddad", "#1026": "moreau"}   # opened over two years before any run date in framings.WINDOW
 DONE_WORDS = ("done", "picked up", "collected", "completed", "closed")   # FABLE-5
 
 
