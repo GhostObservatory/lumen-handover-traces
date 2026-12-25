@@ -267,6 +267,9 @@ def to_sentry(run_id: str, a: dict):
     import sentry_sdk
     name = "lumen-notes-agent"
     ts = lambda x: datetime.fromtimestamp(x, timezone.utc)
+    # One trace per run (Fable, asking Sentry itself on 25 Dec: the 54 runs had landed in ONE trace, because a root span
+    # joins the process's propagation context). A new context before each root starts a trace of its own.
+    sentry_sdk.new_trace()
     root = sentry_sdk.start_span(
         name=f"invoke_agent {name}", start_timestamp=ts(a["_t0"]), active=False,
         attributes={"sentry.op": "gen_ai.invoke_agent", "gen_ai.operation.name": "invoke_agent",
