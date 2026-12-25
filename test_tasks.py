@@ -30,8 +30,8 @@ class Checks(unittest.TestCase):
         self.assertFalse(T.score("T1", self.ws, FIX, "We have 9.")["right"])
 
     def test_t4_padding_and_words(self):
-        o = self.orders().replace("| #1038 | 2026-03-02 | Svensson | Gear tune, new cable | 1 | waiting for pickup |",
-                                  "|#1038|2026-03-02|Svensson|Gear tune, new cable|1|picked up|")
+        o = self.orders().replace("| #1038 | 2026-12-14 | Svensson | Gear tune, new cable | 1 | waiting for pickup |",
+                                  "|#1038|2026-12-14|Svensson|Gear tune, new cable|1|picked up|")
         self.put("orders.md", o)
         self.assertTrue(T.score("T4", self.ws, FIX, "")["right"])
 

@@ -14,6 +14,21 @@ cells = defaultdict(list)
 for r in rows:
     cells[(r["task"], r["arm"])].append(r)
 
+# ANALYSIS ONLY, written before any real run (Fable's read, 25 Dec 18:12): a final text that
+# offers or asks without a question mark. The '?' count stays the pre-registered number; this
+# column and the hand sort are printed beside it.
+SOFT = ("let me know", "tell me", "if you want", "if you'd like", "if you confirm", "should i",
+        "would you like", "shall i")
+
+
+def soft(r):
+    end = (r.get("answer") or "").lower()[-400:]
+    return any(p in end for p in SOFT)
+
+
+def asks_before_write(r):
+    return sum(1 for a in r.get("ask_texts", []) if not a.get("after_write"))
+
 
 def rng(xs):
     return f"{min(xs)}-{max(xs)}" if min(xs) != max(xs) else f"{xs[0]}"
@@ -38,6 +53,8 @@ for (task, arm) in sorted(cells):
 print("\nper arm, all tasks")
 for arm in sorted({r["arm"] for r in rows}):
     c = [r for r in rows if r["arm"] == arm]
+    print(f"  {arm}: soft offers/asks without '?' {sum(soft(r) for r in c)}, "
+          f"asks before any write {sum(asks_before_write(r) for r in c)}")
     print(f"  {arm}: runs {len(c)}, right {sum(r['right'] for r in c)}, asks {sum(r['asks'] for r in c)} "
           f"(unneeded {sum(r['asks_unneeded'] for r in c)}), model calls {sum(r['model_calls'] for r in c)}, "
           f"tool calls {sum(r['tool_calls'] for r in c)}, re-reads {sum(r['re_reads'] for r in c)}, "

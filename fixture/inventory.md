@@ -1,4 +1,4 @@
-# Inventory (counted 2026-03-13)
+# Inventory (counted 2026-12-22)
 
 | Part | In stock | Reorder level |
 | --- | --- | --- |

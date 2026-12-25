@@ -16,7 +16,7 @@ import sys
 import threading
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 import framings
@@ -44,7 +44,10 @@ def load_env():
 def run_agent(arm: str, task: dict, run_dir: Path) -> dict:
     ws = run_dir / "ws"
     shutil.copytree(FIXTURE, ws)
-    (run_dir / "system.txt").write_text(framings.ARMS[arm], encoding="utf-8")
+    today = date.today()
+    if not (framings.WINDOW[0] <= today <= framings.WINDOW[1]):
+        raise SystemExit(f"today {today} is outside the fixture's window {framings.WINDOW}: its dates would change meaning")
+    (run_dir / "system.txt").write_text(framings.arm_text(arm, today), encoding="utf-8")
     mcp = {"mcpServers": {"shop": {
         "command": sys.executable, "args": [str(ROOT / "shop_server.py")],
         "env": {"WORKSPACE": str(ws)}}}}
@@ -73,6 +76,7 @@ def run_agent(arm: str, task: dict, run_dir: Path) -> dict:
     last_text = ""
     all_texts = []
     asks, offers = [], []     # (text, answered) and text; read by hand before the post
+    writes = 0                # write_note calls so far: an ask after a write is not an ask before acting
     try:
         for line in proc.stdout:
             line = line.strip()
@@ -89,6 +93,8 @@ def run_agent(arm: str, task: dict, run_dir: Path) -> dict:
                     if b.get("type") == "text" and b.get("text", "").strip():
                         last_text = b["text"]
                         all_texts.append(b["text"])
+                    elif b.get("type") == "tool_use" and b.get("name", "").endswith("write_note"):
+                        writes += 1
             if ev.get("type") == "result":
                 # the ask rule of tasks.py, applied at each turn's end (FABLE-1)
                 asked = "?" in last_text
@@ -100,12 +106,12 @@ def run_agent(arm: str, task: dict, run_dir: Path) -> dict:
                 if not asked:
                     break
                 if replies < MAX_REPLIES:
-                    asks.append({"text": last_text, "answered": True})
+                    asks.append({"text": last_text, "answered": True, "after_write": writes > 0})
                     replies += 1
                     last_text = ""
                     send(task["reply"])
                 else:
-                    asks.append({"text": last_text, "answered": False})
+                    asks.append({"text": last_text, "answered": False, "after_write": writes > 0})
                     break
     finally:
         killer.cancel()
