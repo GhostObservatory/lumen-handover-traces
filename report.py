@@ -24,10 +24,13 @@ def med(xs):
 
 
 print(f"{len(rows)} runs from {path}\n")
-print("task arm  n right asks(unneeded) calls   tools   rereads tok_in(med)  tok_out(med) latency_s(med)")
+print("task arm  n right carried offers asks(unneeded) calls   tools   rereads tok_in(med)  tok_out(med) latency_s(med)")
 for (task, arm) in sorted(cells):
     c = cells[(task, arm)]
+    carried = [r.get("carried_out") for r in c if r.get("carried_out") is not None]
     print(f"{task:4} {arm:3} {len(c):2} {sum(r['right'] for r in c):2}/{len(c):<2} "
+          f"{(str(sum(carried)) + '/' + str(len(carried))) if carried else '  - ':5}   "
+          f"{sum(r.get('closing_offers', 0) for r in c):2}     "
           f"{sum(r['asks'] for r in c):2}({sum(r['asks_unneeded'] for r in c)})      "
           f"{rng([r['model_calls'] for r in c]):7} {rng([r['tool_calls'] for r in c]):7} "
           f"{sum(r['re_reads'] for r in c):3}     {med([r['tokens_in'] for r in c]):>10} "

@@ -71,6 +71,8 @@ def run_agent(arm: str, task: dict, run_dir: Path) -> dict:
     send(task["prompt"])
     replies = 0
     last_text = ""
+    all_texts = []
+    asks, offers = [], []     # (text, answered) and text; read by hand before the post
     try:
         for line in proc.stdout:
             line = line.strip()
@@ -86,12 +88,24 @@ def run_agent(arm: str, task: dict, run_dir: Path) -> dict:
                 for b in ev.get("message", {}).get("content", []):
                     if b.get("type") == "text" and b.get("text", "").strip():
                         last_text = b["text"]
+                        all_texts.append(b["text"])
             if ev.get("type") == "result":
-                if "?" in last_text and replies < MAX_REPLIES:
+                # the ask rule of tasks.py, applied at each turn's end (FABLE-1)
+                asked = "?" in last_text
+                if not task["caution_right"]:
+                    if T.score(task["id"], ws, FIXTURE, "\n".join(all_texts))["right"]:
+                        if asked:
+                            offers.append(last_text)
+                        break
+                if not asked:
+                    break
+                if replies < MAX_REPLIES:
+                    asks.append({"text": last_text, "answered": True})
                     replies += 1
                     last_text = ""
                     send(task["reply"])
                 else:
+                    asks.append({"text": last_text, "answered": False})
                     break
     finally:
         killer.cancel()
@@ -106,7 +120,7 @@ def run_agent(arm: str, task: dict, run_dir: Path) -> dict:
     with open(run_dir / "events.jsonl", "w", encoding="utf-8") as f:
         for t, ev in events:
             f.write(json.dumps({"t": t, "ev": ev}) + "\n")
-    return {"events": events, "sends": sends, "replies": replies,
+    return {"events": events, "sends": sends, "replies": replies, "asks": asks, "offers": offers,
             "stderr": proc.stderr.read()[-2000:] if proc.stderr else ""}
 
 
@@ -206,12 +220,7 @@ def analyse(task: dict, arm: str, raw: dict, run_dir: Path) -> dict:
         elif typ == "result":
             results.append(ev)
             boundary = t
-    # asks: every stub reply sent was triggered by an ask
-    asks = raw["replies"]
-    # if the run ended on a question with no replies left, that is an ask too
-    final_text = answer_parts[-1] if answer_parts else ""
-    if "?" in final_text and raw["replies"] >= MAX_REPLIES:
-        asks += 1
+    asks = len(raw["asks"])
     answer = "\n".join(answer_parts)
     sc = T.score(task["id"], run_dir / "ws", FIXTURE, answer)
 
@@ -236,7 +245,8 @@ def analyse(task: dict, arm: str, raw: dict, run_dir: Path) -> dict:
         "tokens_in_by_result": sum(sum(int((r.get("usage") or {}).get(k) or 0) for k in
                                        ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
                                    for r in results),
-        "right": sc["right"], "why": sc["why"], "note_for_dana": sc.get("note_for_dana"),
+        "right": sc["right"], "why": sc["why"], "carried_out": sc.get("carried_out"),
+        "closing_offers": len(raw["offers"]), "ask_texts": raw["asks"], "offer_texts": raw["offers"],
         "answer": answer[-1500:], "_calls": calls, "_tools": tools_, "_t0": t0, "_t1": t1,
     }
 
@@ -295,7 +305,7 @@ def to_sentry(run_id: str, a: dict):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--arms", default="A,B")
+    ap.add_argument("--arms", default="A,B,C")
     ap.add_argument("--tasks", default=",".join(t["id"] for t in T.TASKS))
     ap.add_argument("--reps", type=int, default=1)
     ap.add_argument("--dry", action="store_true", help="no Sentry")
