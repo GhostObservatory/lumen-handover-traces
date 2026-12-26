@@ -1,5 +1,8 @@
 # lumen-handover-traces
 
+The write-up: [I changed my agent's handover note three ways, and the traces barely moved](https://dev.to/qwerty777/i-changed-my-agents-handover-note-three-ways-and-the-traces-barely-moved-the-one-real-bug-was-426n)
+(Sentry Agent Tracing Challenge, December 2026). Screenshots of the traces are in `docs/`.
+
 Does the way an agent is handed its context change how it works? One small agent, a made-up bicycle shop's notes and four
 tools, six tasks, and the same model (claude-haiku-5-5 through Claude Code's `claude -p`) arriving three ways. Every run is
 traced to Sentry by hand (agent, model-call and tool spans with their tokens), so the comparison can be read in the traces.
